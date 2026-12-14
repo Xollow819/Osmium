@@ -40,6 +40,9 @@ final _now = DateTime(2026, 11, 30, 10).millisecondsSinceEpoch;
 
 class _DemoBridge extends PlatformBridge {
   @override
+  Future<void> setFullScreen(bool enabled) async {}
+
+  @override
   Future<List<GamepadInfo>> listGamepads() async => const [
     GamepadInfo(
       index: 0,
@@ -170,6 +173,14 @@ class _DemoSession extends RemoteSessionController {
       );
 
   int _active = 1;
+  bool _captured = false;
+  @override
+  bool get pointerCaptureActive => _captured;
+  @override
+  Future<void> togglePointerCapture() async {
+    _captured = !_captured;
+    notifyListeners();
+  }
 
   @override
   SessionPhase get phase => SessionPhase.streaming;
@@ -490,6 +501,9 @@ void main() {
     ('15_wide_dark', null, true),
     ('10_session', null, true),
     ('10_session_menu', null, true),
+    ('10_session_fullscreen', null, true),
+    ('10_session_fullscreen_menu', null, true),
+    ('10_session_dark_fullscreen_menu', null, true),
     ('10_session_quality_menu', null, true),
   ];
   for (final (name, tab, loggedIn) in [
@@ -517,7 +531,7 @@ void main() {
         signaling: signaling,
         loggedIn: loggedIn,
         language: windowLanguage.value,
-        dark: name.endsWith('dark'),
+        dark: name.endsWith('dark') || name.contains('_dark_fullscreen'),
       );
       if (name.endsWith('9_quick_launch_error')) {
         app.launchResult = (
@@ -657,6 +671,7 @@ void main() {
         );
       }
       if (name.contains('10_session')) {
+        final demoSession = _DemoSession(app);
         final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
         unawaited(
           nav.push<void>(
@@ -667,7 +682,7 @@ void main() {
                   targetDeviceName: 'Studio PC',
                   sameAccount: true,
                 ),
-                controller: _DemoSession(app),
+                controller: demoSession,
               ),
             ),
           ),
@@ -676,7 +691,66 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
         expect(find.text(tr('当前已锁屏')), findsOneWidget);
         expect(find.text('2. LG HDR 4K'), findsOneWidget);
-        if (name.endsWith('menu')) {
+        if (name.contains('fullscreen')) {
+          await tester.tap(find.text(tr('控制中心')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(tr('全屏视图')));
+          await tester.pumpAndSettle();
+          final button = find.byKey(const ValueKey('floating-control-center'));
+          expect(button, findsOneWidget);
+          final mouse = await tester.createGesture(
+            kind: ui.PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: const Offset(250, 100));
+          await mouse.moveTo(const Offset(250, 1));
+          await tester.pumpAndSettle();
+          expect(find.text('2. LG HDR 4K'), findsNothing);
+          expect(find.text(tr('控制中心')), findsNothing);
+          expect(find.text(tr('画质')), findsNothing);
+          double opacity() => tester
+              .widget<AnimatedOpacity>(
+                find.byKey(const ValueKey('control-opacity')),
+              )
+              .opacity;
+          final buttonSurface = tester.widget<AnimatedContainer>(
+            find
+                .ancestor(of: button, matching: find.byType(AnimatedContainer))
+                .first,
+          );
+          expect(
+            (buttonSurface.decoration as BoxDecoration).color,
+            const Color(0xffffffff),
+          );
+          expect(opacity(), 0.4);
+          final initial = tester.getCenter(button);
+          await mouse.moveTo(initial);
+          await tester.pumpAndSettle();
+          expect(opacity(), 1);
+          expect(find.text(tr('画质')), findsNothing);
+          await mouse.moveTo(const Offset(250, 1));
+          await tester.pumpAndSettle();
+          expect(opacity(), 0.4);
+          await mouse.removePointer();
+          await demoSession.togglePointerCapture();
+          await tester.pumpAndSettle();
+          expect(button, findsNothing);
+          await demoSession.togglePointerCapture();
+          await tester.pumpAndSettle();
+          if (name.endsWith('menu')) {
+            await tester.drag(button, const Offset(-120, 60));
+            await tester.pumpAndSettle();
+            expect(tester.getCenter(button).dx, lessThan(initial.dx - 90));
+            expect(find.text(tr('画质')), findsNothing);
+            await tester.tap(button);
+            await tester.pumpAndSettle();
+            expect(opacity(), 1);
+            expect(find.text('Studio PC'), findsNothing);
+            expect(find.text(tr('当前已锁屏')), findsNothing);
+            expect(find.text(tr('显示器')), findsOneWidget);
+            expect(find.text(tr('退出全屏')), findsOneWidget);
+            expect(find.text(tr('画质')), findsOneWidget);
+          }
+        } else if (name.endsWith('menu')) {
           await tester.tap(find.text(tr('控制中心')));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 500));
@@ -745,6 +819,12 @@ void main() {
         final png = await image.toByteData(format: ui.ImageByteFormat.png);
         File('$out/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
       });
+      if (name.endsWith('fullscreen_menu')) {
+        await tester.tap(find.text(tr('退出全屏')));
+        await tester.pumpAndSettle();
+        expect(find.text('2. LG HDR 4K'), findsOneWidget);
+        expect(find.byType(FloatingSessionControl), findsNothing);
+      }
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 10));
     });
